@@ -15,6 +15,7 @@ done
 port="$(docker port "$DB" 5432/tcp | cut -d: -f2)"
 export DATABASE_URL="postgres://test:$password@127.0.0.1:$port/hive_persistence_test"
 export NODE_ENV=development MEDUSA_DISABLE_TELEMETRY=true
+export HIVE_STOCK_POSTGRES_LOCKING=1
 unset REDIS_URL HIVE_TEST_RESTART
 cd "$ROOT/apps/backend"
 run() {
@@ -28,3 +29,15 @@ run migrate db:migrate
 run concurrent exec ./src/scripts/test-hive-persistence.ts
 HIVE_TEST_RESTART=1 run restart exec ./src/scripts/test-hive-persistence.ts
 echo "Hive persistence checks passed (PostgreSQL, concurrent sessions and fresh Medusa process)."
+HIVE_STOCK_TEST_ACTION=prepare run stock-prepare exec ./src/scripts/test-hive-stock.ts
+HIVE_STOCK_TEST_ACTION=buyer-a run stock-buyer-a exec ./src/scripts/test-hive-stock.ts &
+buyer_a=$!
+HIVE_STOCK_TEST_ACTION=buyer-b run stock-buyer-b exec ./src/scripts/test-hive-stock.ts &
+buyer_b=$!
+set +e
+wait "$buyer_a"; result_a=$?
+wait "$buyer_b"; result_b=$?
+set -e
+(( result_a == 0 && result_b == 0 ))
+HIVE_STOCK_TEST_ACTION=verify run stock-verify exec ./src/scripts/test-hive-stock.ts
+echo "Hive stock checks passed (preview, flags, two Medusa processes and reservation release)."
