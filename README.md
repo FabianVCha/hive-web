@@ -66,7 +66,7 @@ cp .env.example .env                      # rellena DATABASE_URL y los secretos
 npm ci
 npm run db:migrate
 npx medusa user -e admin@hive-web.local -p <password-local>
-npm run catalog:import                    # aprobados -> borradores
+CATALOG_IMPORT_SALES_CHANNEL_ID="sales_channel_id_here" npm run catalog:import # aprobados -> borradores
 npm run dev                               # API 9000, admin 9000/app
 
 # 3. Storefront (otra terminal)
