@@ -1,17 +1,18 @@
 type Fields = Record<string, unknown>;
 type Scope = { source: string; project_id: string };
 const commandTypes = ["catalog.upsert", "catalog.publish", "inventory.adjust", "order.cancel", "order.fulfill"] as const;
-export const rejectionCodes = ["unmapped_identity", "invalid_state", "version_conflict", "insufficient_stock", "policy_denied"] as const;
+const commandRejectionCodes = ["unmapped_identity", "invalid_state", "version_conflict", "insufficient_stock", "policy_denied"] as const;
+const eventRejectionCodes = ["unmapped_identity", "stale_version", "version_conflict", "policy_denied"] as const;
 const maxBytes = 512 * 1024;
 
 function invalid(field: string): never {
   throw new Error(`Invalid Hive contract: ${field}`);
 }
 
-function object(value: unknown, field: string, keys: readonly string[]): Fields {
+function object(value: unknown, field: string, keys: readonly string[], optional: readonly string[] = []): Fields {
   if (!value || typeof value !== "object" || Array.isArray(value)) invalid(field);
   const result = value as Fields;
-  if (Object.keys(result).length !== keys.length ||
+  if (Object.keys(result).some(key => !keys.includes(key) && !optional.includes(key)) ||
       keys.some(key => !Object.prototype.hasOwnProperty.call(result, key))) invalid(field);
   return result;
 }
@@ -44,39 +45,39 @@ function scoped(value: Fields, scope: Scope): void {
 
 export function parseHiveCommand(body: string, scope: Scope) {
   const value = object(decode(body), "command", [
-    "schema_version", "source", "project_id", "command_id", "actor_id", "issued_at", "type", "expected_version", "data",
+    "schema_version", "source", "project_id", "command_id", "actor_id", "type", "aggregate_id", "expected_version",
+    "record_origin", "data",
   ]);
   scoped(value, scope);
   const command_id = text(value.command_id, "command_id");
   text(value.actor_id, "actor_id");
-  utc(value.issued_at, "issued_at");
+  if (value.record_origin !== "REAL") invalid("record_origin");
+  const aggregateId = text(value.aggregate_id, "aggregate_id");
   const type = commandTypes.find(kind => kind === value.type);
   if (!type) invalid("type");
   const expected_version = integer(value.expected_version, "expected_version", type === "catalog.upsert" ? 0 : 1, Number.MAX_SAFE_INTEGER - 1);
   let aggregate: readonly string[];
   switch (type) {
     case "catalog.upsert": {
-      const data = object(value.data, "data", ["hive_product_id", "sku", "name", "description_text", "image_asset_ids", "currency", "price"]);
-      aggregate = ["catalog", text(data.hive_product_id, "hive_product_id")];
+      const data = object(value.data, "data", ["product_id", "sku", "name"], ["description", "currency", "price"]);
+      aggregate = ["catalog", text(data.product_id, "product_id")];
       text(data.sku, "sku");
       text(data.name, "name");
-      if (data.description_text !== null) text(data.description_text, "description_text", 5000);
-      if (data.currency !== "COP" || typeof data.price !== "string" || !/^(0|[1-9]\d{0,14})\.\d{2}$/.test(data.price)) invalid("price");
-      if (!Array.isArray(data.image_asset_ids) || data.image_asset_ids.length > 12 ||
-        new Set(data.image_asset_ids).size !== data.image_asset_ids.length ||
-        data.image_asset_ids.some(id => typeof id !== "string" || !/^[A-Za-z0-9_-]{1,200}$/.test(id))) invalid("image_asset_ids");
+      if (data.description !== undefined) text(data.description, "description", 10000);
+      if (data.price !== undefined || data.currency !== undefined) {
+        if (data.currency !== "COP" || typeof data.price !== "string" || !/^(0|[1-9]\d{0,14})\.\d{2}$/.test(data.price)) invalid("price");
+      }
       break;
     }
     case "catalog.publish": {
-      const data = object(value.data, "data", ["hive_product_id", "published"]);
-      aggregate = ["catalog", text(data.hive_product_id, "hive_product_id")];
+      const data = object(value.data, "data", ["product_id", "published"]);
+      aggregate = ["catalog", text(data.product_id, "product_id")];
       if (typeof data.published !== "boolean") invalid("published");
       break;
     }
     case "inventory.adjust": {
-      const data = object(value.data, "data", ["inventory_item_id", "location_id", "sku", "delta", "reason"]);
+      const data = object(value.data, "data", ["inventory_item_id", "location_id", "delta", "reason"]);
       aggregate = ["inventory", text(data.inventory_item_id, "inventory_item_id"), text(data.location_id, "location_id")];
-      text(data.sku, "sku");
       const delta = integer(data.delta, "delta", -Number.MAX_SAFE_INTEGER);
       if (delta === 0) invalid("delta");
       if (data.reason !== "receipt" && data.reason !== "correction") invalid("reason");
@@ -90,12 +91,12 @@ export function parseHiveCommand(body: string, scope: Scope) {
       break;
     }
     case "order.fulfill": {
-      const data = object(value.data, "data", ["order_id", "location_id", "lines"]);
+      const data = object(value.data, "data", ["order_id", "location_id", "items"]);
       aggregate = ["order", text(data.order_id, "order_id")];
       text(data.location_id, "location_id");
-      if (!Array.isArray(data.lines) || data.lines.length < 1 || data.lines.length > 200) invalid("lines");
+      if (!Array.isArray(data.items) || data.items.length < 1 || data.items.length > 200) invalid("items");
       const seen = new Set<string>();
-      for (const line of data.lines) {
+      for (const line of data.items) {
         const item = object(line, "line", ["line_id", "quantity"]);
         const id = text(item.line_id, "line_id");
         if (seen.has(id)) invalid("line_id");
@@ -105,6 +106,7 @@ export function parseHiveCommand(body: string, scope: Scope) {
       break;
     }
   }
+  if (aggregate[1] !== aggregateId) invalid("aggregate_id");
   return { command_id, type, expected_version, aggregate, body };
 }
 
@@ -125,7 +127,34 @@ export function parseHiveCommandReceipt(body: string, scope: Scope, command: Ret
       if (value.applied_version !== command.expected_version + 1 || value.error_code !== null) invalid("applied");
       break;
     case "rejected":
-      if (value.applied_version !== null || !rejectionCodes.some(code => code === value.error_code)) invalid("rejected");
+      if (value.applied_version !== null || !commandRejectionCodes.some(code => code === value.error_code)) invalid("rejected");
+      break;
+    default: invalid("status");
+  }
+  return value;
+}
+
+export function parseHiveEventReceipt(body: string, scope: Scope, event: { event_id: string; aggregate_version: number }) {
+  const value = object(decode(body), "event receipt", [
+    "schema_version", "source", "project_id", "event_id", "status", "receipt_revision", "recorded_at",
+    "applied_version", "error_code", "review_code",
+  ]);
+  scoped(value, scope);
+  if (value.event_id !== event.event_id) invalid("event_id");
+  utc(value.recorded_at, "recorded_at");
+  integer(value.receipt_revision, "receipt_revision", 1);
+  switch (value.status) {
+    case "received":
+      if (value.applied_version !== null || value.error_code !== null ||
+          (value.review_code !== null && value.review_code !== "version_gap")) invalid("received");
+      break;
+    case "applied":
+      if (value.applied_version !== event.aggregate_version || value.error_code !== null ||
+          value.review_code !== null) invalid("applied");
+      break;
+    case "rejected":
+      if (value.applied_version !== null || value.review_code !== null ||
+          !eventRejectionCodes.some(code => code === value.error_code)) invalid("rejected");
       break;
     default: invalid("status");
   }
