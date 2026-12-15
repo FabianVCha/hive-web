@@ -41,3 +41,8 @@ set -e
 (( result_a == 0 && result_b == 0 ))
 HIVE_STOCK_TEST_ACTION=verify run stock-verify exec ./src/scripts/test-hive-stock.ts
 echo "Hive stock checks passed (preview, flags, two Medusa processes and reservation release)."
+export HIVE_INTAKE_TEST_RECEIPTS="$LOGS/hive-stub-receipt.json"
+unset HIVE_INTAKE_TEST_RESTART
+run intake exec ./src/scripts/test-hive-command-intake.ts
+HIVE_INTAKE_TEST_RESTART=1 run intake-restart exec ./src/scripts/test-hive-command-intake.ts
+echo "Hive command intake checks passed (real PostgreSQL, simulated Hive feed and receipts)."
