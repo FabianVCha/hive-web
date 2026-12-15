@@ -3,6 +3,9 @@
 This slice adds local Medusa persistence only. It opens no routes, starts no
 worker, connects to no Hive instance, and cannot change orders or stock.
 
+The [proposed v1 transport contract](hive-transport-contract.md) defines the
+capabilities Hive must supply before a worker can connect.
+
 ## Run the checks
 
 After installing the backend dependencies, run from the repository root:
