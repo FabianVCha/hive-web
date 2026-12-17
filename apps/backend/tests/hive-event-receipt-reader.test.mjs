@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
-import { HiveReceiptReadError, readHiveTestEventReceipt } from "../.medusa/server/src/modules/hive-integration/event-receipt-reader.js";
+import { HiveReceiptReadError, readHiveTestEventReceipt, isHiveTestEventReceiptAbsent } from "../.medusa/server/src/modules/hive-integration/event-receipt-reader.js";
 
 const config = { origin: "https://hive.example.invalid", bearer: "fixture-only", source: "shop", project_id: "project" };
 const event = { schema_version: 1, source: config.source, project_id: config.project_id,
@@ -43,6 +43,20 @@ test("only a consistent empty collection means not found", async () => {
     code("unexpected_response", 200));
   await assert.rejects(readHiveTestEventReceipt(config, rawBody, { request: fetchResponse(json([native], 2)) }),
     code("ambiguous_receipt"));
+});
+
+test("the negative control uses the same lookup without a synthetic original body", async () => {
+  const missing = "absent";
+  assert.equal(await isHiveTestEventReceiptAbsent(config, missing, { async request(url, init) {
+    assert.equal(url.searchParams.get("filter"), `idempotencyKey[eq]:"${hash(JSON.stringify([event.source, event.project_id, missing]))}"`);
+    assert.equal(init.method, "GET");
+    assert.equal(init.redirect, "manual");
+    return json([]);
+  } }), true);
+  assert.equal(await isHiveTestEventReceiptAbsent(config, missing, { request: fetchResponse(json([native])) }), false);
+  await assert.rejects(isHiveTestEventReceiptAbsent(config, missing, {
+    request: fetchResponse(new Response("not found", { status: 404 })),
+  }), code("unexpected_response", 404));
 });
 
 test("rejects wrong identities, hashes or bytes even when Hive returns one record", async () => {

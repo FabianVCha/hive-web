@@ -256,3 +256,30 @@ ecommerce GET would require a separately provisioned read-only credential and
 approval to use the configured origin with the original fictitious event.
 Neither is assumed here. This operation does not approve native writes,
 validate webhook authentication, or prove persistence under concurrent writes.
+
+### Authorized real readback diagnostic
+
+Kyara can run the real ecommerce reader from a clean checkout of the
+diagnostic commit, with backend dependencies already installed. It compiles
+the reader and receipt validator from that checkout into a temporary directory
+without starting Medusa. Supply local inputs to the process:
+
+| Input | Value |
+| --- | --- |
+| `HIVE_RECEIPT_ORIGIN` | Confirmed HTTPS origin of the native API, without a path. |
+| `HIVE_RECEIPT_READ_TOKEN` | Authorized read-only Bearer from Kyara's local secret; never pass it as a command argument. |
+| `HIVE_RECEIPT_SOURCE`, `HIVE_RECEIPT_PROJECT_ID`, `HIVE_RECEIPT_EVENT_ID` | Exact scope and ID of the authorized fictitious event. |
+| `HIVE_RECEIPT_BODY_FILE` | Private file (owner only) containing the exact original inner UTF-8 event bytes. Do not copy a pretty-printed or reserialized version. |
+| `HIVE_RECEIPT_MISSING_EVENT_ID` | A different identifier known not to exist in the same scope. No event body is needed for this control. |
+
+```sh
+node apps/backend/scripts/diagnose-hive-event-receipt.mjs
+```
+
+The report contains the commit, HTTP statuses, receipt validation and agreement
+checks, verified receipt state/revision, and negative result. No raw response,
+event body, headers, input values or token are printed. A passing report
+requires `validation: "passed"` with `RECEIVED` represented as `received`, and
+`negative.result: "not_found"`; an HTTP error is never treated as missing.
+Without the authorized original body and secret, stop rather than using a
+simulated response as evidence of connectivity.

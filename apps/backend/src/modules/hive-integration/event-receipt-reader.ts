@@ -3,6 +3,7 @@ import { parseHiveEventReceipt } from "./command-contract";
 
 type Scope = { source: string; project_id: string };
 type Config = Scope & { origin: string; bearer: string; timeoutMs?: number };
+type ReadOptions = { signal?: AbortSignal; request?: typeof fetch };
 type Fields = Record<string, unknown>;
 const maxEventBytes = 512 * 1024;
 // Hive may ignore field selection and include the JSON-escaped raw body.
@@ -50,12 +51,7 @@ function identifier(value: unknown): value is string {
   return typeof value === "string" && value.length > 0 && value.length <= 200 && value.trim() === value;
 }
 
-/** Opt-in HTTPS lookup of a known test-only event on the configured Hive origin. */
-export async function readHiveTestEventReceipt(
-  config: Config,
-  rawEventBody: string,
-  options: { signal?: AbortSignal; request?: typeof fetch } = {},
-) {
+async function lookupReceiptRow(config: Config, eventId: string, options: ReadOptions) {
   let origin: URL;
   try { origin = new URL(config.origin); }
   catch { throw new HiveReceiptReadError("invalid_config"); }
@@ -67,21 +63,7 @@ export async function readHiveTestEventReceipt(
     !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 30_000) {
     throw new HiveReceiptReadError("invalid_config");
   }
-  const scope = { source: config.source, project_id: config.project_id };
-  let event: Fields | undefined;
-  try {
-    if (typeof rawEventBody !== "string" || Buffer.byteLength(rawEventBody) > maxEventBytes) throw new Error();
-    event = object(JSON.parse(rawEventBody));
-  } catch { throw new HiveReceiptReadError("invalid_event"); }
-  const version = event?.aggregate_version;
-  const id = event?.event_id;
-  if (event?.schema_version !== 1 || event.source !== scope.source || event.project_id !== scope.project_id ||
-    event.record_origin !== "REAL" || !identifier(id) || typeof version !== "number" ||
-    !Number.isSafeInteger(version) || version < 1) {
-    throw new HiveReceiptReadError("invalid_event");
-  }
-
-  const key = digest(JSON.stringify([scope.source, scope.project_id, id]));
+  const key = digest(JSON.stringify([config.source, config.project_id, eventId]));
   const url = new URL("/rest/medusaEvents", origin);
   // The lookup key is lowercase hex, so no event identifier becomes filter syntax.
   url.searchParams.set("filter", `idempotencyKey[eq]:"${key}"`);
@@ -109,8 +91,33 @@ export async function readHiveTestEventReceipt(
   if (count > 1) throw new HiveReceiptReadError("ambiguous_receipt");
   if (count !== entries.length) throw new HiveReceiptReadError("unexpected_response", response.status);
   if (count === 0) return null;
+  return { key, row: object(entries[0]) };
+}
 
-  const row = object(entries[0]);
+/** Negative control only: never fabricate an original event body for a missing ID. */
+export async function isHiveTestEventReceiptAbsent(config: Config, eventId: string, options: ReadOptions = {}) {
+  if (!identifier(eventId)) throw new HiveReceiptReadError("invalid_event");
+  return (await lookupReceiptRow(config, eventId, options)) === null;
+}
+
+/** Opt-in HTTPS lookup of a known test-only event on the configured Hive origin. */
+export async function readHiveTestEventReceipt(config: Config, rawEventBody: string, options: ReadOptions = {}) {
+  const scope = { source: config.source, project_id: config.project_id };
+  let event: Fields | undefined;
+  try {
+    if (typeof rawEventBody !== "string" || Buffer.byteLength(rawEventBody) > maxEventBytes) throw new Error();
+    event = object(JSON.parse(rawEventBody));
+  } catch { throw new HiveReceiptReadError("invalid_event"); }
+  const version = event?.aggregate_version;
+  const id = event?.event_id;
+  if (event?.schema_version !== 1 || event.source !== scope.source || event.project_id !== scope.project_id ||
+    event.record_origin !== "REAL" || !identifier(id) || typeof version !== "number" ||
+    !Number.isSafeInteger(version) || version < 1) {
+    throw new HiveReceiptReadError("invalid_event");
+  }
+  const lookup = await lookupReceiptRow(config, id, options);
+  if (lookup === null) return null;
+  const { row, key } = lookup;
   if (!row || row.idempotencyKey !== key || row.sourceKey !== scope.source || row.projectKey !== scope.project_id ||
     row.externalEventId !== id || row.aggregateVersion !== version || row.payloadHash !== digest(rawEventBody) ||
     row.rawBody !== rawEventBody) throw new HiveReceiptReadError("identity_conflict");
