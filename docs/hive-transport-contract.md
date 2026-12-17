@@ -221,3 +221,33 @@ Run `bash scripts/run-hive-persistence-tests.sh` against disposable PostgreSQL t
 exercise scope, pagination, concurrency, conflict rollback and a fresh Medusa
 process after a simulated Hive acknowledgement timeout. The feed and remote
 receipt responses are test doubles. Those checks are not a Hive sandbox run.
+
+### Read an existing sandbox event receipt
+
+The native `GET /rest/medusaEvents` lookup was reported verified on a fictitious
+record by scoped identity and by `idempotencyKey`, with an unmatched control
+returning an empty collection. This evidence covers reading only. `fields`
+did not narrow the returned data.
+
+`readHiveSandboxEventReceipt` uses the verified digest filter with
+`URLSearchParams`, a caller-supplied HTTPS sandbox origin and a read-only
+Bearer credential. It does not follow redirects or log or return the native
+record or `rawBody`. It verifies scope, the stored identity, version, exact
+bytes and SHA-256, and only projects a `testOnly` `RECEIVED` receipt.
+`APPLIED` and `REJECTED` are not enabled on this transport. Only a consistent
+`200` JSON empty collection is treated as receipt not found; errors, HTML,
+ambiguous results and mismatches fail closed.
+
+Local verification (injected HTTP responses, no Hive request):
+
+```sh
+cd apps/backend
+npm run build
+node --test tests/hive-event-receipt-reader.test.mjs
+```
+
+The reader is not called automatically or wired to the outbox. For the
+next sandbox check, explicitly supply the approved read-only secret and the
+original body of an existing fictitious event; report only the outcome and
+non-sensitive receipt fields. This operation does not approve native writes,
+validate webhook authentication, or prove persistence under concurrent writes.
