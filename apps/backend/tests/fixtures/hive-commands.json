@@ -1,0 +1,11 @@
+{
+  "scope": { "source": "test-store", "project_id": "test-project" },
+  "envelope": { "schema_version": 1, "actor_id": "test-operator", "expected_version": 7, "record_origin": "REAL" },
+  "cases": {
+    "catalog.upsert": { "aggregate_id": "product", "data": { "product_id": "product", "sku": "TEST-01", "name": "Example", "description": "Public description", "currency": "COP", "price": "100.00" }, "aggregate": ["catalog", "product"] },
+    "catalog.publish": { "aggregate_id": "product", "data": { "product_id": "product", "published": true }, "aggregate": ["catalog", "product"] },
+    "inventory.adjust": { "aggregate_id": "item", "data": { "inventory_item_id": "item", "location_id": "location", "delta": 5, "reason": "receipt" }, "aggregate": ["inventory", "item", "location"] },
+    "order.cancel": { "aggregate_id": "order", "data": { "order_id": "order", "reason": "customer_request" }, "aggregate": ["order", "order"] },
+    "order.fulfill": { "aggregate_id": "order", "data": { "order_id": "order", "location_id": "location", "items": [{ "line_id": "line", "quantity": 1 }] }, "aggregate": ["order", "order"] }
+  }
+}
