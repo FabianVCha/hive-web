@@ -222,15 +222,19 @@ exercise scope, pagination, concurrency, conflict rollback and a fresh Medusa
 process after a simulated Hive acknowledgement timeout. The feed and remote
 receipt responses are test doubles. Those checks are not a Hive sandbox run.
 
-### Read an existing sandbox event receipt
+### Read an existing test-only event receipt
 
 The native `GET /rest/medusaEvents` lookup was reported verified on a fictitious
 record by scoped identity and by `idempotencyKey`, with an unmatched control
 returning an empty collection. This evidence covers reading only. `fields`
 did not narrow the returned data.
 
-`readHiveSandboxEventReceipt` uses the verified digest filter with
-`URLSearchParams`, a caller-supplied HTTPS sandbox origin and a read-only
+There is no separate Hive sandbox. Kyara performs authorized GET checks
+against the isolated fictitious record on the actual installation and shares
+sanitized evidence. Those checks are separate from ecommerce's local tests.
+
+`readHiveTestEventReceipt` uses the verified digest filter with
+`URLSearchParams`, a caller-supplied HTTPS origin and a read-only
 Bearer credential. It does not follow redirects or log or return the native
 record or `rawBody`. It verifies scope, the stored identity, version, exact
 bytes and SHA-256, and only projects a `testOnly` `RECEIVED` receipt.
@@ -246,8 +250,9 @@ npm run build
 node --test tests/hive-event-receipt-reader.test.mjs
 ```
 
-The reader is not called automatically or wired to the outbox. For the
-next sandbox check, explicitly supply the approved read-only secret and the
-original body of an existing fictitious event; report only the outcome and
-non-sensitive receipt fields. This operation does not approve native writes,
+The reader is not called automatically or wired to the outbox. Local tests
+require no environment variables, local secrets, or real Hive origin. A direct
+ecommerce GET would require a separately provisioned read-only credential and
+approval to use the configured origin with the original fictitious event.
+Neither is assumed here. This operation does not approve native writes,
 validate webhook authentication, or prove persistence under concurrent writes.

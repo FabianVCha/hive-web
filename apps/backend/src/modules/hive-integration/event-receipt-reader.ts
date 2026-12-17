@@ -11,7 +11,7 @@ const maxResponseBytes = 4 * 1024 * 1024;
 export class HiveReceiptReadError extends Error {
   constructor(readonly code: "invalid_config" | "invalid_event" | "request_failed" | "unexpected_response" |
     "ambiguous_receipt" | "identity_conflict" | "unsupported_receipt" | "invalid_receipt", readonly httpStatus?: number) {
-    super(`Hive sandbox receipt read failed: ${code}`);
+    super(`Hive test receipt read failed: ${code}`);
   }
 }
 
@@ -50,8 +50,8 @@ function identifier(value: unknown): value is string {
   return typeof value === "string" && value.length > 0 && value.length <= 200 && value.trim() === value;
 }
 
-/** Opt-in, read-only lookup for a caller-provided sandbox origin and test-only event. */
-export async function readHiveSandboxEventReceipt(
+/** Opt-in HTTPS lookup of a known test-only event on the configured Hive origin. */
+export async function readHiveTestEventReceipt(
   config: Config,
   rawEventBody: string,
   options: { signal?: AbortSignal; request?: typeof fetch } = {},
