@@ -194,3 +194,30 @@ The Medusa tests validate their shapes and receipt cases, not Hive execution.
 ```sh
 node --test apps/backend/tests/hive-command-contract.test.mjs
 ```
+
+## Medusa intake worker: sandbox handoff
+
+`HiveCommandIntakeWorker` accepts a scoped `HiveCommandFeed` adapter; it is not
+registered as a job. `tick()` reconciles outstanding intake receipts and reads
+one page. `pollHiveCommands()` repeats with a configurable interval (default
+5 seconds) and bounded retry backoff/jitter. A protocol conflict or expired
+cursor stops the loop for review. The adapter must enforce HTTPS,
+authentication, operation-specific timeouts, abort and response-size limits,
+and map a cursor-expired response to `HiveIntakeBlocked("expired_cursor")`.
+
+- Sandbox intake requests up to 10 entries per page, with up to 4 MiB of total
+  command bytes and the existing 512 KiB per command limit. No Hive URL or token
+  is inferred. Configure an adapter only against approved sandbox operations.
+- PostgreSQL commits the scoped cursor, command journal and queued `received`
+  receipt together. Two workers fetching the same checkpoint cannot both
+  advance it. A conflicting body rolls back the whole page.
+- The adapter's `readCommandReceipt` returns the original recorded receipt
+  bytes or `null` only after an authoritative, scoped not-found response. A
+  successful submission alone never clears the receipt; a matching read-back
+  is required. Concurrent submissions of the same receipt must be idempotent
+  at the receiver. No order, stock or catalog effect runs in this slice.
+
+Run `bash scripts/run-hive-persistence-tests.sh` against disposable PostgreSQL to
+exercise scope, pagination, concurrency, conflict rollback and a fresh Medusa
+process after a simulated Hive acknowledgement timeout. The feed and remote
+receipt responses are test doubles. Those checks are not a Hive sandbox run.
